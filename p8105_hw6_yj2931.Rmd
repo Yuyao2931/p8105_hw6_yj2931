@@ -1,0 +1,140 @@
+---
+title: "p8105_hw6_yj2931"
+author: "Yuyao"
+date: "2026-12-02"
+output: github_document
+---
+
+```{r setup, include=FALSE}
+library(readr)
+library(tidyverse)
+```
+
+## Problem 1
+
+Import the dataset first
+
+```{r}
+homicide_data = read_csv(file = "data/homicide-data.csv", na = c(".", "NA", ""))
+```
+
+I created a city_state variable, and a binary variable indicating whether the homicide is solved. Some cities were omitted as required.
+I also made `victim_age` as a numeric value.
+
+```{r}
+homicide_data =
+  homicide_data |>
+  mutate(
+    city_state = str_c(city, state, sep = ", "),
+    solved = if_else(disposition == "Closed by arrest", 1, 0),
+    victim_age = as.numeric(victim_age)
+  ) |>
+  filter(
+    !city_state %in% c(
+      "Dallas, TX",
+      "Phoenix, AZ",
+      "Kansas City, MO",
+      "Tulsa, AL"
+    ),
+    victim_race %in% c("White", "Black")
+  )
+```
+
+Then fit the regression model with resolved vs unresolved as the outcome and victim age, sex and race as predictors for the city of Baltimore, MD:
+
+```{r}
+baltimore_fit =
+  homicide_data |>
+  filter(city_state == "Baltimore, MD") |>
+  glm(
+    solved ~ victim_age + victim_sex + victim_race,
+    data = _,
+    family = binomial()
+  )
+```
+Obtained the estimate and confidence interval of the adjusted odds ratio
+
+```{r}
+baltimore_results =
+  baltimore_fit |>
+  broom::tidy() |>
+  mutate(
+    OR = exp(estimate),
+   CI_lower = exp(estimate - 1.96 * std.error),
+    CI_upper = exp(estimate + 1.96 * std.error)
+  ) |>
+  filter(term == "victim_sexMale") |>
+  select(term, OR, CI_lower, CI_upper) |> 
+  knitr::kable(digits = 3)
+```
+
+Since I needed to run `glm` for each city, a function would help
+This function took a city's dataset as its input and returned a fitted logistic regression model.
+
+```{r}
+fit_logistic = function(df) {
+
+  glm(
+    solved ~ victim_age + victim_sex + victim_race,
+    data = df,
+    family = binomial()
+  )
+
+}
+```
+
+Did this to all cities:
+
+```{r}
+city_results =
+  homicide_data |>
+  group_by(city_state) |>
+  nest() |>
+  mutate(
+    fit = map(
+      data,
+      ~ glm(
+        solved ~ victim_age + victim_sex + victim_race,
+        data = .x,
+        family = binomial()
+      )
+    ),
+    results = map(fit, broom::tidy)
+  ) |>
+  unnest(results) |>
+  filter(term == "victim_sexMale") |>
+  mutate(
+    OR = exp(estimate),
+    CI_lower = exp(estimate - 1.96 * std.error),
+    CI_upper = exp(estimate + 1.96 * std.error)
+  ) |>
+  select(city_state, OR, CI_lower, CI_upper)
+
+city_results |>
+  knitr::kable(digits = 3)
+```
+
+Create a plot that shows the estimated ORs and CIs for each city. 
+
+```{r fig.width = 10, fig.height = 10}
+city_results |>
+  ggplot(aes(x = reorder(city_state, OR), y = OR)) +
+  geom_point() +
+  geom_errorbar(
+    aes(ymin = CI_lower, ymax = CI_upper),
+    width = 0.3
+  ) +
+  coord_flip() +
+  labs(
+    title = "Adjusted Odds Ratios for Solving Homicides by City",
+    x = "City",
+    y = "Adjusted OR (Male vs. Female)"
+  ) +
+  theme_minimal()
+```
+
+Most cities have adjusted odds ratios below 1, suggesting that homicides involving male victims are less likely to be solved than those involving female victims, after adjusting for victim age and race. 
+
+However, several cities have 95% confidence intervals that include 1, indicating that these differences are not statistically significant. 
+
+Albuquerque, Fresno, and Stockton have relatively high estimated odds ratios but wide confidence intervals, suggesting greater uncertainty in their estimates.
