@@ -8,13 +8,15 @@ output: github_document
 ```{r setup, include=FALSE}
 library(readr)
 library(tidyverse)
+library(modelr)
+library(mgcv)
 ```
 
 ## Problem 1
 
 Import the dataset first
 
-```{r echo=FALSE}
+```{r results='hide'}
 homicide_data = read_csv(file = "data/homicide-data.csv", na = c(".", "NA", ""))
 ```
 
@@ -280,3 +282,156 @@ beta_ratio_df |>
 The 95% bootstrap confidence interval for beta 1 / beta 2 is (-5431.772, 4837.425). The interval is extremely wide and includes zero, indicating substantial uncertainty in the estimated coefficient ratio.
 
 ## Problem 3
+
+First import the dataset
+
+```{r results='hide'}
+birthweight_df = 
+  read_csv(file = "data/birthweight.csv") |> 
+  janitor::clean_names()
+```
+
+I converted variables to factors 
+
+```{r}
+birthweight_df =
+  birthweight_df |>
+  mutate(
+    babysex = as.factor(babysex),
+    frace = as.factor(frace),
+    mrace = as.factor(mrace),
+    malform = as.factor(malform)
+  )
+```
+
+I chose a hypothesis-based multiple linear regression model because birthweight is a continuous outcome associated with multiple infant and maternal characteristics. 
+
+Predictors were selected based on their biological relevance and hypothesized associations with fetal growth rather than solely on statistical significance.
+
+Fit the regression model: 
+
+```{r}
+birthweight_fit =
+  birthweight_df |>
+  lm(
+    bwt ~ babysex + bhead + blength + gaweeks +
+      momage + ppbmi + wtgain + smoken,
+    data = _
+  )
+
+birthweight_fit |>
+  broom::tidy() |>
+  knitr::kable(digits = 3)
+```
+
+Make the plot
+
+```{r}
+birthweight_df |>
+  modelr::add_predictions(birthweight_fit) |>
+  modelr::add_residuals(birthweight_fit) |>
+  ggplot(aes(x = pred, y = resid)) +
+  geom_point(alpha = 0.3) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "red") +
+  labs(
+    title = "Residuals Against Fitted Values for Birthweight",
+    x = "Predicted Birthweight (grams)",
+    y = "Residuals (grams)"
+  ) +
+  theme_minimal()
+```
+
+*Conclusion: *
+
+Most residuals are centered around zero, suggesting a reasonable model fit. However, large residuals at lower fitted values and uneven residual variability suggest potential violations of the linearity and constant variance assumptions.
+
+Cross validation:
+
+I first created a cross validation dataset: 
+
+```{r}
+set.seed(1)
+
+cv_df =
+  crossv_mc(birthweight_df, 100) |>
+  mutate(
+    train = map(train, as_tibble),
+    test = map(test, as_tibble)
+  )
+```
+
+Then fit all three models: 
+
+```{r}
+cv_df =
+  cv_df |>
+  mutate(
+    proposed_mod = map(
+      train,
+      ~ lm(
+        bwt ~ babysex + bhead + blength + gaweeks +
+          momage + ppbmi + wtgain + smoken,
+        data = .x
+      )
+    ),
+    main_effects_mod = map(
+      train,
+      ~ lm(bwt ~ blength + gaweeks, data = .x)
+    ),
+    interaction_mod = map(
+      train,
+      ~ lm(bwt ~ bhead * blength * babysex, data = .x)
+    )
+  )
+```
+
+RMSE was calculated in this step:
+
+```{r}
+cv_df =
+  cv_df |>
+  mutate(
+    rmse_proposed = map2_dbl(proposed_mod, test, rmse),
+    rmse_main_effects = map2_dbl(main_effects_mod, test, rmse),
+    rmse_interaction = map2_dbl(interaction_mod, test, rmse)
+  )
+```
+
+Make a plot:
+
+```{r}
+cv_df |>
+  select(starts_with("rmse")) |>
+  pivot_longer(
+    everything(),
+    names_to = "model",
+    values_to = "rmse",
+    names_prefix = "rmse_"
+  ) |>
+  ggplot(aes(x = model, y = rmse, fill = model)) +
+  geom_violin(fill = "grey", alpha = 0.5) +
+  labs(
+    title = "Cross-Validated Prediction Error by Model",
+    x = "Regression Model",
+    y = "RMSE (grams)"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+To check RMSE in a numeric way:
+
+```{r}
+cv_df |>
+  summarize(
+    proposed = mean(rmse_proposed),
+    main_effects = mean(rmse_main_effects),
+    interaction = mean(rmse_interaction)
+  ) |>
+  knitr::kable(digits = 3)
+```
+
+
+*Conclusion: *
+
+The proposed model has the lowest cross-validated RMSE (281.507), followed by the interaction model, while the main-effects model has the highest RMSE. This suggests that our proposed model has the best predictive performance among the three models.
