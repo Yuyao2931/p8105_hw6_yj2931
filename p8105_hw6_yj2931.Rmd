@@ -14,7 +14,7 @@ library(tidyverse)
 
 Import the dataset first
 
-```{r include=FALSE}
+```{r echo=FALSE}
 homicide_data = read_csv(file = "data/homicide-data.csv", na = c(".", "NA", ""))
 ```
 
@@ -70,6 +70,8 @@ baltimore_results =
 
 baltimore_results
 ```
+
+*Conclusion:*
 
 After adjusting for victim age and race, homicides involving male victims have 57.4% lower odds of being solved than those involving female victims (adjusted OR = 0.426, 95% CI: 0.325–0.558) in Baltimore, MD. This association is statistically significant because the 95% confidence interval does not include 1.
 
@@ -138,8 +140,143 @@ city_results |>
   theme_minimal()
 ```
 
+*Conclusion:*
+
 Most cities have adjusted odds ratios below 1, suggesting that homicides involving male victims are less likely to be solved than those involving female victims, after adjusting for victim age and race. 
 
 However, several cities have 95% confidence intervals that include 1, indicating that these differences are not statistically significant. 
 
 Albuquerque, Fresno, and Stockton have relatively high estimated odds ratios but wide confidence intervals, suggesting greater uncertainty in their estimates.
+
+
+## Problem 2
+
+Import the dataset first: 
+
+```{r}
+library(p8105.datasets)
+data("weather_df")
+```
+
+Set bootstraps by using `modelr::bootstrap`: 
+
+```{r}
+set.seed(1)
+
+boot_straps =
+  weather_df |>
+  filter(name == "CentralPark_NY") |> 
+  drop_na(tmax, tmin, prcp) |>
+  modelr::bootstrap(n = 5000)
+```
+
+Then fit the regression model for 5000 times
+
+```{r}
+bootstrap_results =
+  boot_straps |>
+  mutate(
+    models = map(
+      strap,
+      ~ lm(tmax ~ tmin + prcp, data = .x)
+    ),
+    results = map(models, broom::tidy),
+    model_summary = map(models, broom::glance)
+  ) |>
+  select(-strap, -models)
+```
+
+Extract R^2: 
+
+```{r}
+r_squared_df =
+  bootstrap_results |>
+  unnest(model_summary) |>
+  select(.id, r.squared)
+```
+
+Calculate the ratio of coefficients:
+
+```{r}
+beta_ratio_df =
+  bootstrap_results |>
+  select(.id, results) |>
+  unnest(results) |>
+  filter(term %in% c("tmin", "prcp")) |>
+  select(.id, term, estimate) |>
+  pivot_wider(
+    names_from = term,
+    values_from = estimate
+  ) |>
+  mutate(
+    beta_ratio = tmin / prcp
+  )
+```
+
+I did a plot to visualize the results:
+
+For R^2: 
+
+```{r}
+r_squared_df |>
+  ggplot(aes(x = r.squared)) +
+  geom_density() +
+  labs(
+    title = "Bootstrap Distribution of R-squared",
+    x = "Estimated R-squared",
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+
+*Conclusion: *
+
+The bootstrap distribution of R^2 is approximately bell-shaped and slightly left-skewed, with most estimates concentrated around 0.91–0.92. This suggests that the model consistently explains approximately 91%–92% of the variation in maximum temperature across bootstrap samples.
+
+For beta ratio: 
+
+```{r}
+beta_ratio_df |>
+  ggplot(aes(x = beta_ratio)) +
+  geom_density() +
+  labs(
+    title = "Bootstrap Distribution of the Coefficient Ratio",
+    x = "tmin / prcp",
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+
+*Conclusion: *
+
+The bootstrap distribution of beta1 / beta 2 is highly concentrated within a narrow region relative to its overall range, with extreme values in both tails. This occurs because the estimated precipitation coefficient, beta 2, can be close to zero, resulting in extremely large positive or negative ratios.
+
+Next, using the 5000 bootstrap estimates, identify the 2.5% and 97.5% quantiles to provide a 95% confidence interval 
+
+For R^2: 
+
+```{r}
+r_squared_df |>
+  summarize(
+    ci_lower = quantile(r.squared, 0.025),
+    ci_upper = quantile(r.squared, 0.975)
+  ) |>
+  knitr::kable(digits = 3)
+```
+
+The 95% bootstrap confidence interval for R^2 is (0.893, 0.928), which suggests that the model explains approximately 89.3% to 92.8% of the variation in maximum temperature.
+
+For the beta ratio:
+
+```{r}
+beta_ratio_df |>
+  summarize(
+    ci_lower = quantile(beta_ratio, 0.025),
+    ci_upper = quantile(beta_ratio, 0.975)
+  ) |>
+  knitr::kable(digits = 3)
+```
+
+The 95% bootstrap confidence interval for beta 1 / beta 2 is (-5431.772, 4837.425). The interval is extremely wide and includes zero, indicating substantial uncertainty in the estimated coefficient ratio.
+
+## Problem 3
