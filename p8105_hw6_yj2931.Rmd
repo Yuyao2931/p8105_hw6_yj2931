@@ -14,14 +14,14 @@ library(tidyverse)
 
 Import the dataset first
 
-```{r}
+```{r include=FALSE}
 homicide_data = read_csv(file = "data/homicide-data.csv", na = c(".", "NA", ""))
 ```
 
 I created a city_state variable, and a binary variable indicating whether the homicide is solved. Some cities were omitted as required.
 I also made `victim_age` as a numeric value.
 
-```{r}
+```{r warning=FALSE}
 homicide_data =
   homicide_data |>
   mutate(
@@ -52,6 +52,7 @@ baltimore_fit =
     family = binomial()
   )
 ```
+
 Obtained the estimate and confidence interval of the adjusted odds ratio
 
 ```{r}
@@ -66,7 +67,11 @@ baltimore_results =
   filter(term == "victim_sexMale") |>
   select(term, OR, CI_lower, CI_upper) |> 
   knitr::kable(digits = 3)
+
+baltimore_results
 ```
+
+After adjusting for victim age and race, homicides involving male victims have 57.4% lower odds of being solved than those involving female victims (adjusted OR = 0.426, 95% CI: 0.325–0.558) in Baltimore, MD. This association is statistically significant because the 95% confidence interval does not include 1.
 
 Since I needed to run `glm` for each city, a function would help
 This function took a city's dataset as its input and returned a fitted logistic regression model.
